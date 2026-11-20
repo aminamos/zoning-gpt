@@ -16,6 +16,52 @@ with other natural language processing (NLP) techniques to automatically extract
 structured, relevant information from U.S. Zoning Code documents, so as to help
 the NZA team expand the reach of its atlas.
 
+## Modern benchmark (2026)
+
+`zoning/modern/` re-runs the code-reading step with current models and compares
+against the original results on the same rows with the same ruler.
+
+Old baseline (recomputed with the repo's own `clean_string_units` normalization,
+`zoning/term_extraction/eval_results.py`): on the 10 Texas `min_lot_size` rows in
+`tx_results.csv`, strict answer accuracy 3/10, page search recall 9/10, with 3
+rows needing a semantic judge. No rerun of the old AWS Textract + Elasticsearch
++ GPT-4 stack; its recorded answers stand as the baseline.
+
+New pipeline (no AWS, Elasticsearch, or OpenAI account needed):
+
+- Text: PyMuPDF plus Mistral OCR (`mistral-ocr-latest`), one Markdown file per
+  page cached under `zoning/modern/logs/ocr_cache/`. Flat text loses table
+  alignment; OCR pipe tables preserve it and detach footnote marks.
+- Decisions: TypeSafe Jev `Choice` (pick the value) paired with a `Noul`
+  (is the district row present). Noul above 0.7 scores, below 0.3 counts as
+  absent, between goes to human review. Code finds candidates, Jev judges.
+- Keys live in `.env` (`TYPESAFE_API_KEY`, `MISTRAL_API_KEY`). That file is
+  gitignored; rotate any key that was ever pasted into chat.
+
+Current scores:
+
+- CT schedule tables, 14 `min_lot_size` rows: 3 correct at Noul above 0.7
+  (Andover, Ansonia, Barkhamsted B-1). The rest abstain or miss, mostly on
+  page resolution and row naming, not OCR quality.
+- TX rows, same 10 as the old benchmark (7 PDFs recovered from official city
+  sources; Seabrook, Fallon, and Willis are bot-walled): 1 strict win
+  (Austin 10,000). Page numbers do not transfer across document editions, so
+  only answers are comparable, not page recall.
+
+What moved the needle, in order: OCR tables instead of flat text, district
+labels that lead with the code (`AA (AA Residence)` — tables abbreviate),
+candidate filters (years, commas, acres-to-sqft, no decimals for lot areas),
+and resolving pages by content instead of trusting printed page numbers.
+
+Run it (dry-run by default; `--live` spends API budget):
+
+```sh
+python3 zoning/modern/batch_run.py            # plan the CT validation set
+python3 zoning/modern/batch_run.py --live     # run the Jev probes
+python3 zoning/modern/run_benchmark.py        # score CT rows vs ground_truth.csv
+python3 zoning/modern/tx_compare.py --live    # score TX rows vs tx_results.csv
+```
+
 ## Setup
 
 First of all, clone the [repository](https://github.com/National-Zoning-Atlas/zoning-gpt) and `cd` into it.
