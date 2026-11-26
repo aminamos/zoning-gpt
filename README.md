@@ -18,42 +18,35 @@ the NZA team expand the reach of its atlas.
 
 ## Modern benchmark (2026)
 
-`zoning/modern/` re-runs the code-reading step with current models and compares
-against the original results on the same rows with the same ruler.
+`zoning/modern/` re-runs the code-reading step with 2026 tools and compares results against the 2023 to 2024 baseline on the same rows with the same normalization rules.
 
-Old baseline (recomputed with the repo's own `clean_string_units` normalization,
-`zoning/term_extraction/eval_results.py`): on the 10 Texas `min_lot_size` rows in
-`tx_results.csv`, strict answer accuracy 3/10, page search recall 9/10, with 3
-rows needing a semantic judge. No rerun of the old AWS Textract + Elasticsearch
-+ GPT-4 stack; its recorded answers stand as the baseline.
+### Baseline vs modern stack
 
-New pipeline (no AWS, Elasticsearch, or OpenAI account needed):
+The old baseline was recomputed with `clean_string_units` in `zoning/term_extraction/eval_results.py`. On the 10 Texas `min_lot_size` rows in `tx_results.csv`, the old AWS Textract, Elasticsearch, and `gpt-4-1106-preview` stack achieved 3/10 strict answer accuracy and 9/10 page search recall, with 3 rows needing a semantic judge. Its recorded answers stand as the baseline without a rerun.
 
-- Text: PyMuPDF plus Mistral OCR (`mistral-ocr-latest`), one Markdown file per
-  page cached under `zoning/modern/logs/ocr_cache/`. Flat text loses table
-  alignment; OCR pipe tables preserve it and detach footnote marks.
-- Decisions: TypeSafe Jev `Choice` (pick the value) paired with a `Noul`
-  (is the district row present). Noul above 0.7 scores, below 0.3 counts as
-  absent, between goes to human review. Code finds candidates, Jev judges.
-- Keys live in `.env` (`TYPESAFE_API_KEY`, `MISTRAL_API_KEY`). That file is
-  gitignored; rotate any key that was ever pasted into chat.
+| Component | Original 2023 to 2024 stack | Modern 2026 stack |
+| --- | --- | --- |
+| PDF parsing | AWS Textract | PyMuPDF plus Mistral OCR `mistral-ocr-latest` |
+| Retrieval | Elasticsearch top-k and embeddings | Content-based page finder and regex candidates |
+| Extraction | `gpt-4-1106-preview` | TypeSafe Jev 1.14 `Choice` and `Noul` |
+| Decision gate | LLM self-confirmation | `Noul` above 0.7 scores, 0.3 to 0.7 goes to review, below 0.3 abstains |
+| Cache and logs | DVC and Azure Blob Storage | Local Markdown cache in `zoning/modern/logs/ocr_cache/` |
 
-Current scores:
+### Key technical findings
 
-- CT schedule tables, 14 `min_lot_size` rows: 3 correct at Noul above 0.7
-  (Andover, Ansonia, Barkhamsted B-1). The rest abstain or miss, mostly on
-  page resolution and row naming, not OCR quality.
-- TX rows, same 10 as the old benchmark (7 PDFs recovered from official city
-  sources; Seabrook, Fallon, and Willis are bot-walled): 1 strict win
-  (Austin 10,000). Page numbers do not transfer across document editions, so
-  only answers are comparable, not page recall.
+1. **Pipe tables vs flat text.** Flat PyMuPDF text drops column alignment on dimensional tables and merges footnote markers into numbers, such as turning `60000` with footnote `1` into `600001`. Mistral OCR pipe tables preserve row and column alignment and separate footnotes.
+2. **District naming.** Dimensional tables often list the zone code before the full name, such as `AA (AA Residence)`. Queries that lead with the code match rows more reliably than full prose names.
+3. **Candidate filtering.** Stripping years, comma-separated artifacts, and decimal values when appropriate, plus converting acres to square feet, cuts false `Choice` options before the model runs.
+4. **Page numbering.** Printed page numbers in zoning PDFs often differ from 1-indexed PDF page numbers and shift across municipal code editions. Resolving pages by content beats trusting printed page offsets.
 
-What moved the needle, in order: OCR tables instead of flat text, district
-labels that lead with the code (`AA (AA Residence)` — tables abbreviate),
-candidate filters (years, commas, acres-to-sqft, no decimals for lot areas),
-and resolving pages by content instead of trusting printed page numbers.
+### Current scores
 
-Run it (dry-run by default; `--live` spends API budget):
+- **Connecticut schedule tables (`data/ground_truth.csv`).** Across 14 `min_lot_size` rows, 3 scored correct at `Noul` above 0.7: Andover, Ansonia, and Barkhamsted B-1. The remaining 11 landed in the 0.3 to 0.7 human-review band or missed due to page resolution and district row naming rather than OCR quality.
+- **Texas rows (`tx_results.csv`).** Out of the 10 towns in the original baseline, 7 PDFs were recovered from official city sources. Seabrook, Fallon, and Willis are behind bot walls. The modern pipeline scored 1 strict win, Austin at 10,000 sq ft. Because municipal PDF editions changed since 2023, only extracted answers are comparable, not page recall.
+
+### Setup and commands
+
+Add `TYPESAFE_API_KEY` and `MISTRAL_API_KEY` to `.env`, which is gitignored. All runners default to dry-run mode and only spend API budget when passed `--live`.
 
 ```sh
 python3 zoning/modern/batch_run.py            # plan the CT validation set
